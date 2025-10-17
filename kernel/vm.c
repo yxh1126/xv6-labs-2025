@@ -202,7 +202,6 @@ int mappages(pagetable_t pagetable, uint64 va, uint64 size, uint64 pa, int perm)
   uint64 a, last;
   pte_t *pte;
 
-  // printf("size: %ld\n", size);
   if ((va % PGSIZE) != 0)
     panic("mappages: va not aligned");
 
@@ -247,9 +246,6 @@ int mappages(pagetable_t pagetable, uint64 va, uint64 size, uint64 pa, int perm)
   return 0;
 }
 
-// walk function
-// uvcopy
-// mapin
 
 // Remove npages of mappings starting from va. va must be
 // page-aligned. The mappings must exist.
@@ -259,7 +255,7 @@ void uvmunmap(pagetable_t pagetable, uint64 va, uint64 npages, int do_free)
   uint64 a;
   pte_t *pte;
   int sz;
-  uint64 newsz = va + npages * PGSIZE;
+  uint64 pa;
 
   if ((va % PGSIZE) != 0)
     panic("uvmunmap: not aligned");
@@ -267,7 +263,8 @@ void uvmunmap(pagetable_t pagetable, uint64 va, uint64 npages, int do_free)
   for (a = va; a < va + npages * PGSIZE; a += sz)
   {
     pte = walk(pagetable, a, 0);
-    if (pte && (a % SUPERPGSIZE == 0) && (newsz - a >= SUPERPGSIZE))
+    pa = PTE2PA(*pte);
+    if (pa >= SUPERBASE && pa < PHYSTOP)
     {
       // Super page
       sz = SUPERPGSIZE;
@@ -290,8 +287,8 @@ void uvmunmap(pagetable_t pagetable, uint64 va, uint64 npages, int do_free)
       panic("uvmunmap: not a leaf");
     if (do_free)
     {
-      uint64 pa = PTE2PA(*pte);
-      if ((uint64)pa >= SUPERBASE || (uint64)pa >= PHYSTOP)
+      pa = PTE2PA(*pte);
+      if (pa >= SUPERBASE && pa < PHYSTOP)
       {
         superfree((void *)pa);
       }
@@ -348,8 +345,6 @@ uvmalloc(pagetable_t pagetable, uint64 oldsz, uint64 newsz, int xperm)
     if ((a % SUPERPGSIZE == 0) && (newsz - a >= SUPERPGSIZE))
     {
       // Allocate superpage
-      printf("superpaging... %ld ... \n", a);
-
       mem = superalloc();
       if (mem == 0)
       {
@@ -370,7 +365,6 @@ uvmalloc(pagetable_t pagetable, uint64 oldsz, uint64 newsz, int xperm)
     else
     {
       // Allocate normal
-      printf("normalpaging... %ld ... \n", a);
       mem = kalloc();
       if (mem == 0)
       {
@@ -532,7 +526,6 @@ int copyout(pagetable_t pagetable, uint64 dstva, char *src, uint64 len)
       return -1;
     if ((pte = walk(pagetable, va0, 0)) == 0)
     {
-      // printf("copyout: pte should exist 0x%x %d\n", dstva, len);
       return -1;
     }
 
@@ -635,7 +628,6 @@ int copyinstr(pagetable_t pagetable, char *dst, uint64 srcva, uint64 max)
 static void
 vmprint_helper(pagetable_t pagetable, int level, uint64 va_base)
 {
-  // printf(">>> ENTER level %d\n", level);
   if (level == 0)
   {
     printf("page table 0x%p\n", (void *)pagetable);
@@ -647,7 +639,7 @@ vmprint_helper(pagetable_t pagetable, int level, uint64 va_base)
     if (!(pte & PTE_V)) // Make sure it is valid
       continue;
 
-    uint64 pa = PTE2PA(pte);                             // Get physical address
+    uint64 pa = PTE2PA(pte); // Get physical address
     uint64 va = va_base | ((uint64)i << PXSHIFT(level)); // Get virtual address
 
     // Print indentations
