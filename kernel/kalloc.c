@@ -9,7 +9,8 @@
 #include "riscv.h"
 #include "defs.h"
 
-void freerange(void *pa_start, void *pa_end);
+
+void freerange(void *pa_start, void *pa_end, int size);
 
 extern char end[]; // first address after kernel.
                    // defined by kernel.ld.
@@ -21,22 +22,62 @@ struct run {
 struct {
   struct spinlock lock;
   struct run *freelist;
+  struct run *superlist;
 } kmem;
+
+void
+superfree(void *pa)
+{
+  struct run *r;
+
+  if((uint64)pa < SUPERBASE || (uint64)pa >= PHYSTOP)
+    panic("superfree");
+
+  memset(pa, 1, SUPERPGSIZE);
+
+  r = (struct run*)pa;
+
+  acquire(&kmem.lock);
+  r->next = kmem.superlist;
+  kmem.superlist = r;
+  release(&kmem.lock);
+}
+
+void *
+superalloc(void)
+{
+  struct run *r;
+
+  acquire(&kmem.lock);
+  r = kmem.superlist;
+  if(r)
+    kmem.superlist = r->next;
+  release(&kmem.lock);
+
+  if(r)
+    memset((char*)r, 5, SUPERPGSIZE);
+  return (void*)r;
+}
 
 void
 kinit()
 {
   initlock(&kmem.lock, "kmem");
-  freerange(end, (void*)PHYSTOP);
+  freerange(end, (void*)SUPERBASE, PGSIZE);
+  freerange((void*)SUPERBASE, (void*)PHYSTOP, SUPERPGSIZE);
 }
 
 void
-freerange(void *pa_start, void *pa_end)
+freerange(void *pa_start, void *pa_end, int size)
 {
   char *p;
   p = (char*)PGROUNDUP((uint64)pa_start);
-  for(; p + PGSIZE <= (char*)pa_end; p += PGSIZE)
-    kfree(p);
+  for(; p + size <= (char*)pa_end; p += size)
+    if (size == SUPERPGSIZE) {
+      superfree(p);
+    } else {
+      kfree(p);
+    }
 }
 
 // Free the page of physical memory pointed at by pa,
@@ -80,3 +121,8 @@ kalloc(void)
     memset((char*)r, 5, PGSIZE); // fill with junk
   return (void*)r;
 }
+
+
+
+
+
