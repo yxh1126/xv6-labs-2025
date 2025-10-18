@@ -1,1 +1,13 @@
 1. Which other xv6 system call(s) could be made faster using this shared page? Explain how.
+Other system calls that could be made faster using this shared page include any that simply return information such as
+getppid() or uptime(). If this data is in this read-only shared kernel page, then the user can quickly see these values
+without needing to call a syscall, and since these system calls don’t change the kernel state, it is safe for user-space 
+code to read them directly.
+
+
+2. Explain the output of vmprint() in terms of Fig 3.4 from the xv6 book. What does page 0 contain? What is in page 2? 
+When running in user mode, could the process read/write the memory mapped by page 1? What does the third to last page contain?
+Page 0 contains the first part of the process's data. Page 1 is start of the user-accessible data segment, which means the process 
+can read and write its memory. Page 2-5 holds part of the process's initialized or uninitialized data, which is readable and 
+writable by the process. The third and second to last pages are the kernel stack pages with the last page being the trapframe. 
+These last pages all have kernel only permissions.
