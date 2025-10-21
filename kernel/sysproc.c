@@ -67,6 +67,7 @@ sys_sleep(void)
     sleep(&ticks, &tickslock);
   }
   release(&tickslock);
+  backtrace();            // Backtrace function added
   return 0;
 }
 
@@ -91,3 +92,5 @@ sys_uptime(void)
   release(&tickslock);
   return xticks;
 }
+
+

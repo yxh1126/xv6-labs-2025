@@ -176,3 +176,21 @@ printfinit(void)
   initlock(&pr.lock, "pr");
   pr.locking = 1;
 }
+
+void
+backtrace(void)
+{
+  uint64 *fp = (uint64*)r_fp();
+  printf("backtrace:\n");
+
+  // Go up stack frame
+  while(fp != 0){
+  
+    uint64 *next_fp = (uint64*)(*(fp - 2));
+    if(next_fp <= fp || next_fp == 0)
+        break;
+    uint64 ra = *(fp - 1);
+    printf("%p\n", (void*)ra);
+    fp = next_fp;
+  }
+}
