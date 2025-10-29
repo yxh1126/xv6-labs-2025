@@ -1,21 +1,32 @@
 1. Which registers contain arguments to functions? For example, which register holds 13 in main's call to printf?
-
+Registers a0-a7 contain arguments to functions. For the example above, register a2 holds 13 in main's call to printf.
+a0 holds the string "%d %d\n" while a1 holds f(8)+1.
 
 2. Where is the call to function f in the assembly code for main? Where is the call to g? (Hint: the compiler may inline functions.)
-
+In C, calls to f and g are found in printf("%d %d\n", f(8)+1, 13); where function f is called. Once inside function f,
+function g is called with the line return g(x). But, in the assembly for main there are no jal instructions to either 
+f or g. The compiler optimized these calls away and computed the results at compile.
 
 3. At what address is the function printf located?
-
+printf is located at 0x6cc
 
 4. Run the following code. What is the output? Here's an ASCII table that maps bytes to characters.
 
 unsigned int i = 0x00646c72;
 printf("H%x Wo%s", 57616, (char *) &i);
 
+i = 0x00646c72 --> 72 6c 64 00 --> r l d \0
+57616 in hex = E1 10
+So the code would print: HE110 World
+
 5. The output depends on that fact that the RISC-V is little-endian. If the RISC-V were instead big-endian what would you set 
 i to in order to yield the same output? Would you need to change 57616 to a different value?
-
+i = 0x726c6400. 57616 would not change.
 
 6. In the following code, what is going to be printed after 'y='? (note: the answer is not a specific value.) Why does this happen?
 
 printf("x=%d y=%d", 3);
+
+Since only one input is being given (3), y will be undefined and assigned whatever value a2 is. It will be garbage.
+This is because a0 will hold the string value: "x=%d y=%d", a1 will hold the first argument of 3 and a2 would hold
+the second argument, but since it is not supplied, a2 will remain as it was.
