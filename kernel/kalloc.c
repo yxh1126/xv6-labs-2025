@@ -21,12 +21,14 @@ struct run {
 struct {
   struct spinlock lock;
   struct run *freelist;
-} kmem;
+} kmem[NCPU];
 
 void
 kinit()
 {
-  initlock(&kmem.lock, "kmem");
+  for(int i = 0; i < NCPU; i++){
+    initlock(&kmem[i].lock, "kmem");
+  }
   freerange(end, (void*)PHYSTOP);
 }
 
@@ -54,12 +56,16 @@ kfree(void *pa)
   // Fill with junk to catch dangling refs.
   memset(pa, 1, PGSIZE);
 
+  push_off();
+  int cpu = cpuid();
+  acquire(&kmem[cpu].lock);
+  
   r = (struct run*)pa;
-
-  acquire(&kmem.lock);
-  r->next = kmem.freelist;
-  kmem.freelist = r;
-  release(&kmem.lock);
+  r->next = kmem[cpu].freelist;
+  kmem[cpu].freelist = r;
+  
+  release(&kmem[cpu].lock);
+  pop_off();
 }
 
 // Allocate one 4096-byte page of physical memory.
@@ -69,14 +75,67 @@ void *
 kalloc(void)
 {
   struct run *r;
-
-  acquire(&kmem.lock);
-  r = kmem.freelist;
+  
+  push_off();
+  int cpu = cpuid();
+  
+  acquire(&kmem[cpu].lock);
+  r = kmem[cpu].freelist;
+  if(r) {
+    kmem[cpu].freelist = r->next;
+    release(&kmem[cpu].lock);
+  } else {
+    release(&kmem[cpu].lock);
+    
+    for(int i = 0; i < NCPU; i++) {
+      if(i == cpu) continue;
+      
+      acquire(&kmem[i].lock);
+      struct run *fast = kmem[i].freelist;
+      if(fast) {
+        struct run *slow = fast;
+        int n = 1;
+        while(n < 128 && fast && fast->next) {
+          fast = fast->next;
+          if(n % 2 == 0) slow = slow->next;
+          n++;
+        }
+        
+        if(slow && slow->next) {
+          r = kmem[i].freelist;
+          kmem[i].freelist = slow->next;
+          slow->next = 0;
+        } else {
+          r = kmem[i].freelist;
+          kmem[i].freelist = 0;
+        }
+        
+        release(&kmem[i].lock);
+        
+        if(r) {
+          struct run *ret = r;
+          r = r->next;
+          
+          if(r) {
+            acquire(&kmem[cpu].lock);
+            struct run *tail = r;
+            while(tail->next) tail = tail->next;
+            tail->next = kmem[cpu].freelist;
+            kmem[cpu].freelist = r;
+            release(&kmem[cpu].lock);
+          }
+          
+          r = ret;
+        }
+        break;
+      }
+      release(&kmem[i].lock);
+    }
+  }
+  
+  pop_off();
+  
   if(r)
-    kmem.freelist = r->next;
-  release(&kmem.lock);
-
-  if(r)
-    memset((char*)r, 5, PGSIZE); // fill with junk
+    memset((char*)r, 5, PGSIZE);
   return (void*)r;
 }
