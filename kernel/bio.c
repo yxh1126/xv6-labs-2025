@@ -24,12 +24,14 @@
 
 #define NBUCKETS 13
 
-struct {
+struct
+{
   struct spinlock lock;
   struct buf buf[NBUF];
 } bcache;
 
-struct bucket {
+struct bucket
+{
   struct spinlock lock;
   struct buf *head;
 };
@@ -42,19 +44,21 @@ hash(uint dev, uint blockno)
   return (dev * 31 + blockno) % NBUCKETS;
 }
 
-void
-binit(void)
+void binit(void)
 {
   struct buf *b;
-  
-  for(int i=0; i < NBUCKETS; i++){
+
+  // Locks for each bucket
+  for (int i = 0; i < NBUCKETS; i++)
+  {
     initlock(&buckets[i].lock, "bcache.bucket");
     buckets[i].head = 0;
   }
-  
+
   // Initialize all buffers across buckets
   int bucket = 0;
-  for(b = bcache.buf; b < bcache.buf+NBUF; b++){
+  for (b = bcache.buf; b < bcache.buf + NBUF; b++)
+  {
     initsleeplock(&b->lock, "buffer");
     b->refcnt = 0;
     b->next = buckets[bucket].head;
@@ -66,28 +70,32 @@ binit(void)
 // Look through buffer cache for block on device dev.
 // If not found, allocate a buffer.
 // In either case, return locked buffer.
-static struct buf*
+static struct buf *
 bget(uint dev, uint blockno)
 {
   struct buf *b;
   uint h = hash(dev, blockno);
-  
+
   acquire(&buckets[h].lock);
-  
+
   // Find matching buffer for dev and blockno
-  for(b = buckets[h].head; b; b=b->next){
-    if(b->dev == dev && b->blockno == blockno){
+  for (b = buckets[h].head; b; b = b->next)
+  {
+    if (b->dev == dev && b->blockno == blockno)
+    {
       b->refcnt++;
       release(&buckets[h].lock);
       acquiresleep(&b->lock);
       return b;
     }
   }
-  
+
   // can't find in bucket...
   // recycle an unused buffer from bucket.
-  for(b = buckets[h].head; b; b=b->next){
-    if(b->refcnt == 0) {
+  for (b = buckets[h].head; b; b = b->next)
+  {
+    if (b->refcnt == 0)
+    {
       b->dev = dev;
       b->blockno = blockno;
       b->valid = 0;
@@ -97,24 +105,28 @@ bget(uint dev, uint blockno)
       return b;
     }
   }
-  
+
   // No unused buffer - steal from another bucket.
   release(&buckets[h].lock);
-  
-  for(int i = 0; i < NBUCKETS; i++){
-    if(i == h) continue;
-    
+
+  for (int i = 0; i < NBUCKETS; i++)
+  {
+    if (i == h)
+      continue;
+
     acquire(&buckets[i].lock);
-    for(b = buckets[i].head; b; b=b->next){
-      if(b->refcnt == 0) {
+    for (b = buckets[i].head; b; b = b->next)
+    {
+      if (b->refcnt == 0)
+      {
         struct buf **pp = &buckets[i].head;
-        while(*pp && *pp != b)
+        while (*pp && *pp != b)
           pp = &(*pp)->next;
-        if(*pp == b)
+        if (*pp == b)
           *pp = b->next;
-        
+
         release(&buckets[i].lock);
-        
+
         b->dev = dev;
         b->blockno = blockno;
         b->valid = 0;
@@ -124,24 +136,25 @@ bget(uint dev, uint blockno)
         b->next = buckets[h].head;
         buckets[h].head = b;
         release(&buckets[h].lock);
-        
+
         acquiresleep(&b->lock);
         return b;
       }
     }
     release(&buckets[i].lock);
   }
-  
+
   panic("bget: no buffers");
 }
 
 // Return a locked buf with the contents of the indicated block.
-struct buf*
+struct buf *
 bread(uint dev, uint blockno)
 {
   struct buf *b;
   b = bget(dev, blockno);
-  if(!b->valid) {
+  if (!b->valid)
+  {
     virtio_disk_rw(b, 0);
     b->valid = 1;
   }
@@ -149,40 +162,38 @@ bread(uint dev, uint blockno)
 }
 
 // Write b's contents to disk.  Must be locked.
-void
-bwrite(struct buf *b)
+void bwrite(struct buf *b)
 {
-  if(!holdingsleep(&b->lock))
+  if (!holdingsleep(&b->lock))
     panic("bwrite");
   virtio_disk_rw(b, 1);
 }
 
 // Release a locked buffer.
-void
-brelse(struct buf *b)
+void brelse(struct buf *b)
 {
-  uint h = hash(b->dev, b->blockno); 
-  
-  if(!holdingsleep(&b->lock))
+  uint h = hash(b->dev, b->blockno);
+
+  if (!holdingsleep(&b->lock))
     panic("brelse");
-  
+
   releasesleep(&b->lock);
-  
-  acquire(&buckets[h].lock); 
+
+  acquire(&buckets[h].lock);
   b->refcnt--;
   release(&buckets[h].lock);
 }
 
-void
-bpin(struct buf *b) {
+void bpin(struct buf *b)
+{
   uint h = hash(b->dev, b->blockno);
   acquire(&buckets[h].lock);
   b->refcnt++;
   release(&buckets[h].lock);
 }
 
-void
-bunpin(struct buf *b) {
+void bunpin(struct buf *b)
+{
   uint h = hash(b->dev, b->blockno);
   acquire(&buckets[h].lock);
   b->refcnt--;
