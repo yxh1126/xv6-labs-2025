@@ -1,4 +1,3 @@
-//
 // File-system system calls.
 // Mostly argument checking, since we don't trust
 // user code, and calls into file.c and fs.c.
@@ -15,6 +14,8 @@
 #include "sleeplock.h"
 #include "file.h"
 #include "fcntl.h"
+
+int MAXSYMLINKDEPTH = 10; // global variable for max depth
 
 // Fetch the nth word-sized system call argument as a file descriptor
 // and return both the descriptor and the corresponding struct file.
@@ -258,6 +259,8 @@ create(char *path, short type, short major, short minor)
     ilock(ip);
     if(type == T_FILE && (ip->type == T_FILE || ip->type == T_DEVICE))
       return ip;
+    if(type == T_SYMLINK && (ip->type == T_SYMLINK || ip->type == T_DEVICE))
+      return ip;
     iunlockput(ip);
     return 0;
   }
@@ -328,10 +331,26 @@ sys_open(void)
       return -1;
     }
     ilock(ip);
+    
     if(ip->type == T_DIR && omode != O_RDONLY){
       iunlockput(ip);
       end_op();
       return -1;
+    }
+    if((omode & O_NOFOLLOW) == 0){
+      int depth = 0;
+      while(ip->type == T_SYMLINK){
+        int nread = readi(ip, 0, (uint64)&path, 0, MAXPATH);
+        if(nread <= 0)
+          panic("open: readi");
+        path[nread] = 0;
+        iunlockput(ip);
+        if((ip = namei(path)) == 0 || (depth++ == MAXSYMLINKDEPTH)){
+          end_op();
+          return -1;
+        }
+        ilock(ip);
+      }
     }
   }
 
@@ -501,5 +520,31 @@ sys_pipe(void)
     fileclose(wf);
     return -1;
   }
+  return 0;
+}
+
+uint64
+sys_symlink(void){
+  //something is happening in here!
+  char target[MAXPATH]; // old
+  char path[MAXPATH]; //new
+
+  int len;
+  if ((len = argstr(0, target, MAXPATH)) < 0 || argstr(1, path, MAXPATH) < 0)
+    return -1;
+
+  begin_op();
+
+  struct inode *ip = create(path, T_SYMLINK, 0, 0);
+  if (ip == 0) {
+    end_op();
+    return -1;
+  }
+
+  if (writei(ip, 0, (uint64)&target, 0, len) != len)
+    panic("sys_symlink: writei");
+
+  iunlockput(ip);
+  end_op();
   return 0;
 }
