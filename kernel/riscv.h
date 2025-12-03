@@ -204,11 +204,7 @@ r_menvcfg()
 static inline void 
 w_menvcfg(uint64 x)
 {
-<<<<<<< HEAD
-  // asm volatile("csrw menvcfg, %0" : : "r" (x));
-=======
   //asm volatile("csrw menvcfg, %0" : : "r" (x));
->>>>>>> cf9fea826fb9017770e07033224f48ab6a8906ea
   asm volatile("csrw 0x30a, %0" : : "r" (x));
 }
 

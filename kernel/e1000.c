@@ -92,30 +92,107 @@ e1000_init(uint32 *xregs)
 }
 
 int
-e1000_transmit(char *buf, int len)
-{
-  //
-  // Your code here.
-  //
-  // buf contains an ethernet frame; program it into
-  // the TX descriptor ring so that the e1000 sends it. Stash
-  // a pointer so that it can be freed after send completes.
-  //
-
+e1000_transmit(char *buf, int len) {
+  printf("e1000_transmit: start, len=%d\n", len);
+  acquire(&e1000_lock);
   
+  uint32 tail = regs[E1000_TDT];
+  printf("e1000_transmit: tail=%d, DD=%d\n", tail, tx_ring[tail].status & E1000_TXD_STAT_DD);  // Debug
+  
+  // Check if the ring full
+  if (!(tx_ring[tail].status & E1000_TXD_STAT_DD)) {
+    printf("e1000_transmit: ring full, returning -1\n");  
+    release(&e1000_lock);
+    return -1; 
+  }
+  
+  // Free the previous buffer
+  if (tx_bufs[tail]) {
+    kfree(tx_bufs[tail]);
+    tx_bufs[tail] = 0;
+  }
+  
+  // Fill the descriptor
+  tx_ring[tail].addr = (uint64)buf;
+  tx_ring[tail].length = len;
+  tx_ring[tail].cmd = E1000_TXD_CMD_RS | E1000_TXD_CMD_EOP;
+  tx_ring[tail].status = 0;  
+  
+  // Store the buffer pointer
+  tx_bufs[tail] = buf;
+  
+  // Update tail
+  regs[E1000_TDT] = (tail + 1) % TX_RING_SIZE;
+  
+  printf("e1000_transmit: success, updated TDT to %d\n", regs[E1000_TDT]);  // Debug
+  release(&e1000_lock);
   return 0;
 }
 
 static void
-e1000_recv(void)
-{
-  //
-  // Your code here.
-  //
-  // Check for packets that have arrived from the e1000
-  // Create and deliver a buf for each packet (using net_rx()).
-  //
-
+e1000_recv(void) {
+  int iteration = 0;
+  printf("e1000_recv: ENTER\n");
+  
+  while (1) {
+    printf("e1000_recv: iteration %d - about to acquire lock\n", iteration);
+    acquire(&e1000_lock);
+    printf("e1000_recv: iteration %d - lock acquired\n", iteration);
+    
+    uint32 tail = regs[E1000_RDT];
+    uint32 next = (tail + 1) % RX_RING_SIZE;
+    uint8 status = rx_ring[next].status;
+    int has_dd = !!(status & E1000_RXD_STAT_DD);
+    
+    printf("e1000_recv: iteration %d - tail=%d, next=%d, status=0x%x, DD=%d\n", 
+            iteration, tail, next, status, has_dd);
+    
+    // Check if received a packet 
+    if (!has_dd) {
+        printf("e1000_recv: iteration %d - DD bit NOT set, no packet ready\n", iteration);
+        release(&e1000_lock);
+        break;
+    }
+    
+    printf("e1000_recv: iteration %d - DD bit IS set, packet ready\n", iteration);
+    
+    // Extract packet info
+    char *buf = (char *)rx_ring[next].addr;
+    uint16 len = rx_ring[next].length;
+    printf("e1000_recv: iteration %d - buf=%p, len=%d\n", iteration, buf, len);
+    
+    // Allocate new buffer
+    printf("e1000_recv: iteration %d - calling kalloc\n", iteration);
+    char *new_buf = kalloc();
+    if (!new_buf) {
+        panic("e1000_recv: kalloc failed");
+    }
+    printf("e1000_recv: iteration %d - kalloc returned %p\n", iteration, new_buf);
+    
+    // Update descriptor with new buffer
+    rx_ring[next].addr = (uint64)new_buf;
+    rx_ring[next].status = 0;
+    regs[E1000_RDT] = next;
+    printf("e1000_recv: iteration %d - updated RDT to %d, cleared status\n", iteration, next);
+    
+    printf("e1000_recv: iteration %d - about to release lock\n", iteration);
+    release(&e1000_lock);
+    printf("e1000_recv: iteration %d - lock released\n", iteration);
+    
+    // Deliver to network stack
+    printf("e1000_recv: iteration %d - calling net_rx(buf=%p, len=%d)\n", iteration, buf, len);
+    net_rx(buf, len);
+    printf("e1000_recv: iteration %d - net_rx returned\n", iteration);
+    
+    iteration++;
+    
+    if (iteration > 100) {
+        printf("e1000_recv: ERROR - processed too many packets, breaking\n");
+        break;
+    }
+  }
+  
+  printf("e1000_recv: EXIT (processed %d packets)\n", iteration);
 }
 
 void
