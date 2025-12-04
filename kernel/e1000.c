@@ -23,8 +23,7 @@ struct spinlock e1000_lock;
 // called by pci_init().
 // xregs is the memory address at which the
 // e1000's registers are mapped.
-void
-e1000_init(uint32 *xregs)
+void e1000_init(uint32 *xregs)
 {
   int i;
 
@@ -40,26 +39,28 @@ e1000_init(uint32 *xregs)
 
   // [E1000 14.5] Transmit initialization
   memset(tx_ring, 0, sizeof(tx_ring));
-  for (i = 0; i < TX_RING_SIZE; i++) {
+  for (i = 0; i < TX_RING_SIZE; i++)
+  {
     tx_ring[i].status = E1000_TXD_STAT_DD;
     tx_bufs[i] = 0;
   }
-  regs[E1000_TDBAL] = (uint64) tx_ring;
-  if(sizeof(tx_ring) % 128 != 0)
+  regs[E1000_TDBAL] = (uint64)tx_ring;
+  if (sizeof(tx_ring) % 128 != 0)
     panic("e1000");
   regs[E1000_TDLEN] = sizeof(tx_ring);
   regs[E1000_TDH] = regs[E1000_TDT] = 0;
-  
+
   // [E1000 14.4] Receive initialization
   memset(rx_ring, 0, sizeof(rx_ring));
-  for (i = 0; i < RX_RING_SIZE; i++) {
+  for (i = 0; i < RX_RING_SIZE; i++)
+  {
     rx_bufs[i] = kalloc();
     if (!rx_bufs[i])
       panic("e1000");
-    rx_ring[i].addr = (uint64) rx_bufs[i];
+    rx_ring[i].addr = (uint64)rx_bufs[i];
   }
-  regs[E1000_RDBAL] = (uint64) rx_ring;
-  if(sizeof(rx_ring) % 128 != 0)
+  regs[E1000_RDBAL] = (uint64)rx_ring;
+  if (sizeof(rx_ring) % 128 != 0)
     panic("e1000");
   regs[E1000_RDH] = 0;
   regs[E1000_RDT] = RX_RING_SIZE - 1;
@@ -67,136 +68,121 @@ e1000_init(uint32 *xregs)
 
   // filter by qemu's MAC address, 52:54:00:12:34:56
   regs[E1000_RA] = 0x12005452;
-  regs[E1000_RA+1] = 0x5634 | (1<<31);
+  regs[E1000_RA + 1] = 0x5634 | (1 << 31);
   // multicast table
-  for (int i = 0; i < 4096/32; i++)
+  for (int i = 0; i < 4096 / 32; i++)
     regs[E1000_MTA + i] = 0;
 
   // transmitter control bits.
-  regs[E1000_TCTL] = E1000_TCTL_EN |  // enable
-    E1000_TCTL_PSP |                  // pad short packets
-    (0x10 << E1000_TCTL_CT_SHIFT) |   // collision stuff
-    (0x40 << E1000_TCTL_COLD_SHIFT);
-  regs[E1000_TIPG] = 10 | (8<<10) | (6<<20); // inter-pkt gap
+  regs[E1000_TCTL] = E1000_TCTL_EN |                 // enable
+                     E1000_TCTL_PSP |                // pad short packets
+                     (0x10 << E1000_TCTL_CT_SHIFT) | // collision stuff
+                     (0x40 << E1000_TCTL_COLD_SHIFT);
+  regs[E1000_TIPG] = 10 | (8 << 10) | (6 << 20); // inter-pkt gap
 
   // receiver control bits.
-  regs[E1000_RCTL] = E1000_RCTL_EN | // enable receiver
-    E1000_RCTL_BAM |                 // enable broadcast
-    E1000_RCTL_SZ_2048 |             // 2048-byte rx buffers
-    E1000_RCTL_SECRC;                // strip CRC
-  
+  regs[E1000_RCTL] = E1000_RCTL_EN |      // enable receiver
+                     E1000_RCTL_BAM |     // enable broadcast
+                     E1000_RCTL_SZ_2048 | // 2048-byte rx buffers
+                     E1000_RCTL_SECRC;    // strip CRC
+
   // ask e1000 for receive interrupts.
-  regs[E1000_RDTR] = 0; // interrupt after every received packet (no timer)
-  regs[E1000_RADV] = 0; // interrupt after every packet (no timer)
+  regs[E1000_RDTR] = 0;       // interrupt after every received packet (no timer)
+  regs[E1000_RADV] = 0;       // interrupt after every packet (no timer)
   regs[E1000_IMS] = (1 << 7); // RXDW -- Receiver Descriptor Write Back
 }
 
-int
-e1000_transmit(char *buf, int len) {
-  printf("e1000_transmit: start, len=%d\n", len);
+int e1000_transmit(char *buf, int len)
+{
   acquire(&e1000_lock);
-  
+
   uint32 tail = regs[E1000_TDT];
-  printf("e1000_transmit: tail=%d, DD=%d\n", tail, tx_ring[tail].status & E1000_TXD_STAT_DD);  // Debug
-  
+
   // Check if the ring full
-  if (!(tx_ring[tail].status & E1000_TXD_STAT_DD)) {
-    printf("e1000_transmit: ring full, returning -1\n");  
+  if (!(tx_ring[tail].status & E1000_TXD_STAT_DD))
+  {
     release(&e1000_lock);
-    return -1; 
+    return -1;
   }
-  
+
   // Free the previous buffer
-  if (tx_bufs[tail]) {
+  if (tx_bufs[tail])
+  {
     kfree(tx_bufs[tail]);
     tx_bufs[tail] = 0;
   }
-  
+
   // Fill the descriptor
   tx_ring[tail].addr = (uint64)buf;
   tx_ring[tail].length = len;
   tx_ring[tail].cmd = E1000_TXD_CMD_RS | E1000_TXD_CMD_EOP;
-  tx_ring[tail].status = 0;  
-  
+  tx_ring[tail].status = 0;
+
   // Store the buffer pointer
   tx_bufs[tail] = buf;
-  
+
   // Update tail
   regs[E1000_TDT] = (tail + 1) % TX_RING_SIZE;
-  
-  printf("e1000_transmit: success, updated TDT to %d\n", regs[E1000_TDT]);  // Debug
+
   release(&e1000_lock);
+  kfree(buf);
   return 0;
 }
 
 static void
-e1000_recv(void) {
+e1000_recv(void)
+{
   int iteration = 0;
-  printf("e1000_recv: ENTER\n");
-  
-  while (1) {
-    printf("e1000_recv: iteration %d - about to acquire lock\n", iteration);
+
+  while (1)
+  {
     acquire(&e1000_lock);
-    printf("e1000_recv: iteration %d - lock acquired\n", iteration);
-    
+
     uint32 tail = regs[E1000_RDT];
     uint32 next = (tail + 1) % RX_RING_SIZE;
     uint8 status = rx_ring[next].status;
     int has_dd = !!(status & E1000_RXD_STAT_DD);
-    
-    printf("e1000_recv: iteration %d - tail=%d, next=%d, status=0x%x, DD=%d\n", 
-            iteration, tail, next, status, has_dd);
-    
-    // Check if received a packet 
-    if (!has_dd) {
-        printf("e1000_recv: iteration %d - DD bit NOT set, no packet ready\n", iteration);
-        release(&e1000_lock);
-        break;
+
+    // Check if received a packet
+    if (!has_dd)
+    {
+      printf("e1000_recv: iteration %d - DD bit NOT set, no packet ready\n", iteration);
+      release(&e1000_lock);
+      break;
     }
-    
-    printf("e1000_recv: iteration %d - DD bit IS set, packet ready\n", iteration);
-    
+
     // Extract packet info
     char *buf = (char *)rx_ring[next].addr;
     uint16 len = rx_ring[next].length;
-    printf("e1000_recv: iteration %d - buf=%p, len=%d\n", iteration, buf, len);
-    
+
     // Allocate new buffer
-    printf("e1000_recv: iteration %d - calling kalloc\n", iteration);
     char *new_buf = kalloc();
-    if (!new_buf) {
-        panic("e1000_recv: kalloc failed");
+    if (!new_buf)
+    {
+      panic("e1000_recv: kalloc failed");
     }
-    printf("e1000_recv: iteration %d - kalloc returned %p\n", iteration, new_buf);
-    
+
     // Update descriptor with new buffer
     rx_ring[next].addr = (uint64)new_buf;
     rx_ring[next].status = 0;
     regs[E1000_RDT] = next;
-    printf("e1000_recv: iteration %d - updated RDT to %d, cleared status\n", iteration, next);
-    
-    printf("e1000_recv: iteration %d - about to release lock\n", iteration);
+
     release(&e1000_lock);
-    printf("e1000_recv: iteration %d - lock released\n", iteration);
-    
+
     // Deliver to network stack
-    printf("e1000_recv: iteration %d - calling net_rx(buf=%p, len=%d)\n", iteration, buf, len);
     net_rx(buf, len);
-    printf("e1000_recv: iteration %d - net_rx returned\n", iteration);
-    
+
     iteration++;
-    
-    if (iteration > 100) {
-        printf("e1000_recv: ERROR - processed too many packets, breaking\n");
-        break;
+
+    if (iteration > 100)
+    {
+      printf("e1000_recv: ERROR - processed too many packets, breaking\n");
+      break;
     }
   }
-  
-  printf("e1000_recv: EXIT (processed %d packets)\n", iteration);
 }
 
-void
-e1000_intr(void)
+void e1000_intr(void)
 {
   // tell the e1000 we've seen this interrupt;
   // without this the e1000 won't raise any
